@@ -535,7 +535,7 @@ public final class MainActivity extends Activity {
         vLp.setMargins(0, dp(4), 0, 0);
         textBox.addView(version, vLp);
         TextView recent = text(game.lastPlayedEstimate() > 0 ? activityDate(game) :
-            (("SAVED".equals(game.saveStatus())) ? "Save date unknown" : "Not played yet"), 10, CARD, false);
+            (("SAVED".equals(game.saveStatus())) ? "Save date unknown" : "No activity found"), 10, CARD, false);
         recent.setMaxLines(2);
         recent.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams recentLp = new LinearLayout.LayoutParams(-1, -2);

@@ -11,11 +11,16 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FilenameFilter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 final class KirinLibrary {
@@ -27,13 +32,16 @@ final class KirinLibrary {
     final String registeredTitle;
     final File icon;
     final File saves;
+    private final boolean allowSaveAlias;
 
-    private KirinLibrary(File folder, File executable, String title, File icon, File saves) {
+    private KirinLibrary(File folder, File executable, String title, File icon, File saves,
+                         boolean allowSaveAlias) {
         this.folder = folder;
         this.executable = executable;
         registeredTitle = title;
         this.icon = icon;
         this.saves = saves;
+        this.allowSaveAlias = allowSaveAlias;
     }
 
     static List<Game> scan() {
@@ -47,6 +55,13 @@ final class KirinLibrary {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
                 RomUpdates.transfer(input, bytes, MAX_REGISTRY, () -> false);
                 JSONArray records = new JSONArray(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+                Map<String, Integer> saveTitleCounts = new HashMap<>();
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject entry = records.optJSONObject(i);
+                    if (entry == null) continue;
+                    String title = entry.optString("title").trim();
+                    if (safeName(title)) saveTitleCounts.merge(saveDirectoryKey(title), 1, Integer::sum);
+                }
                 Set<File> folders = new HashSet<>();
                 for (int i = 0; i < records.length(); i++) {
                     try {
@@ -62,8 +77,10 @@ final class KirinLibrary {
                         if (!executable.equals(executable.getCanonicalFile())) continue;
                         File icon = new File(entry.optString("iconPath")).getCanonicalFile();
                         if (!icon.toPath().startsWith(folder.toPath()) || !icon.isFile()) icon = null;
-                        File saves = new File(new File(kirin, "Saved Games"), title);
-                        KirinLibrary game = new KirinLibrary(folder, executable, title, icon, saves);
+                        File saveRoot = new File(kirin, "Saved Games");
+                        File saves = new File(saveRoot, title);
+                        boolean allowSaveAlias = saveTitleCounts.getOrDefault(saveDirectoryKey(title), 0) == 1;
+                        KirinLibrary game = new KirinLibrary(folder, executable, title, icon, saves, allowSaveAlias);
                         if (executable.isFile() || KirinUpdate.hasRecovery(game)) games.add(new Game(game));
                     } catch (IOException | org.json.JSONException invalidRecord) { }
                 }
@@ -154,7 +171,8 @@ final class KirinLibrary {
     }
 
     DocumentFile latestSave() {
-        File latest = latestSaveIn(saves, (dir, name) -> name.endsWith(".rxdata") && !name.startsWith("Backup_"));
+        File directory = resolveSaveDirectory(saves.getParentFile(), registeredTitle, allowSaveAlias);
+        File latest = latestSharedSave(directory, registeredTitle);
         if (latest == null) {
             latest = switch (registeredTitle) {
                 case "Pokemon Anil" -> latestSaveIn(folder, (dir, name) -> name.matches("Partida [0-9]+[.]rxdata"));
@@ -166,12 +184,65 @@ final class KirinLibrary {
         return latest == null ? null : DocumentFile.fromFile(latest);
     }
 
-    private static File latestSaveIn(File folder, java.io.FilenameFilter filter) {
+    static File resolveSaveDirectory(File root, String title, boolean allowAlias) {
+        if (!safeName(title) || !isRealDirectory(root)) return null;
+        File exact = new File(root, title);
+        if (isRealDirectory(exact)) return exact;
+        if (!allowAlias) return null;
+        String expected = saveDirectoryKey(title);
+        File[] folders = root.listFiles((dir, name) -> expected.equals(saveDirectoryKey(name)));
+        File match = null;
+        if (folders != null) {
+            for (File candidate : folders) {
+                if (!isRealDirectory(candidate)) continue;
+                if (match != null) return null;
+                match = candidate;
+            }
+        }
+        return match;
+    }
+
+    private static String saveDirectoryKey(String title) {
+        return Normalizer.normalize(title, Normalizer.Form.NFD)
+            .replaceAll("\\p{M}+", "").toLowerCase(Locale.ROOT);
+    }
+
+    static File latestSharedSave(File directory, String title) {
+        if (directory == null) return null;
+        FilenameFilter liveSave = (dir, name) -> {
+            String lower = name.toLowerCase(Locale.ROOT);
+            return lower.endsWith(".rxdata") && !lower.startsWith("backup_")
+                && !lower.equals("settings.rxdata") && !lower.equals("scripts.rxdata");
+        };
+        File latest = latestSaveIn(directory, liveSave);
+        File nested = resolveSaveDirectory(directory, title, true);
+        if (nested != null) {
+            File nestedSave = latestSaveIn(nested, liveSave);
+            if (nestedSave != null && (latest == null || nestedSave.lastModified() > latest.lastModified()))
+                latest = nestedSave;
+        }
+        return latest;
+    }
+
+    private static boolean isRealDirectory(File file) {
+        return file.isDirectory() && isCanonical(file);
+    }
+
+    private static boolean isCanonical(File file) {
+        try {
+            return file.equals(file.getCanonicalFile());
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    private static File latestSaveIn(File folder, FilenameFilter filter) {
+        if (!isRealDirectory(folder)) return null;
         File[] items = folder.listFiles(filter);
         File latest = null;
         if (items != null) {
             for (File item : items) {
-                if (item.isFile() && (latest == null || item.lastModified() > latest.lastModified())) latest = item;
+                if (item.isFile() && isCanonical(item) && (latest == null || item.lastModified() > latest.lastModified())) latest = item;
             }
         }
         return latest;

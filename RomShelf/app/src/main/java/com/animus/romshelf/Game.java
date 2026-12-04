@@ -126,13 +126,13 @@ final class Game {
     }
     long lastPlayedEstimate() { return newestActivityTime(sharedStamp, pizzaQuickStateStamp, pizzaSessionStamp); }
     String activitySource() {
-        if (kirin != null) return sharedSave == null ? "Not played" : "Kirin save";
+        if (kirin != null) return sharedSave == null ? "No activity found" : "Kirin save";
         if (pizzaQuickStateStamp > 0 && pizzaQuickStateStamp >= Math.max(sharedStamp, pizzaSessionStamp)) return "Pizza quickstate estimate";
         if (pizzaSessionStamp > sharedStamp) return "Pizza session";
         if (sharedStamp >= pizzaSessionStamp && sharedStamp > 0) return "Battery save";
-        return pizzaSessionStamp > 0 ? "Pizza session" : "Not played";
+        return pizzaSessionStamp > 0 ? "Pizza session" : "No activity found";
     }
-    String saveStatus() { return sharedSave != null ? "SAVED" : "NO SAVE"; }
+    String saveStatus() { return sharedSave != null ? "SAVED" : "SAVE NOT FOUND"; }
     String nameForSave() { return stem + ".sav"; }
     String keyForSave() { return stem.toLowerCase(Locale.ROOT); }
 }
